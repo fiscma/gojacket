@@ -43,6 +43,7 @@ Run these from an elevated prompt.
 | `--jvm-opt`          | JVM option, e.g. `--jvm-opt -Xmx512m`. Repeatable.                   |
 | `--workdir`          | Working directory. Default: the JAR's directory.                     |
 | `--stop-timeout`     | How long the JVM gets to shut down before it is killed. Default `30s`. |
+| `--startup-window`   | How long JVM console output is logged after start. Default `2m`, `0` = not at all. |
 | `--start`            | `auto` (default), `delayed` or `manual`.                             |
 | `-- app args...`     | Everything after `--` is passed to the application unchanged.        |
 
@@ -51,7 +52,7 @@ resolved once, at install time, and stored as an absolute path.
 
 Launch parameters are stored in the service registration itself (the service's
 binary path, which is `gojacket.exe run ...`). There is no configuration file.
-`status` reads them back. `gojacket run` with the same flags starts the JVM in
+`status` reads them back, including the startup window (`startup log:`). `gojacket run` with the same flags starts the JVM in
 the foreground, which is handy for debugging; Ctrl+C stops it.
 
 ## Where things go
@@ -61,13 +62,22 @@ the foreground, which is handy for debugging; Ctrl+C stops it.
   timeout, startup failures). The source is registered by `install` and removed
   by `uninstall`. An existing source with the same name that belongs to
   something else is left alone (`install` warns).
-- **`<workdir>\<name>.out.log`**: everything the JVM writes to stdout and
-  stderr. This is where bootstrap errors show up before the application's own
-  logging is configured. Each start appends a `--- gojacket: JVM starting <time> ---`
-  line, so a crash loop keeps its history. The file is capped: when it passes
-  10 MB (at start or while running) it is rolled to `<name>.out.log.1`,
-  replacing the previous backup. At most about 20 MB per service. Applications
-  should log to their own files; this is a safety net, not a log archive.
+- **`<workdir>\<name>.out.log`**: the JVM's console output, but only around
+  the edges. Applications log to their own files, so while the app runs
+  normally nothing is written here.
+  - Startup: output is written for `--startup-window` after each start
+    (default 2 minutes, `0` = none), then a marker says it stopped.
+    This is where bootstrap errors show up before the application's own
+    logging is configured.
+  - Running: the last 64 KB are kept in memory only.
+  - Stop requested: a marker, then all output until the JVM exits.
+  - Unexpected exit: the in-memory tail is written out first.
+  - Every exit, requested or not, ends with `--- gojacket: JVM exited, exit code N ---`.
+    A JVM that fails to start gets the same line with the error instead.
+
+  Each start appends a `--- gojacket: JVM starting <time> ---` line, so a crash
+  loop keeps its history. The file is capped: when it passes 10 MB it is rolled
+  to `<name>.out.log.1`, replacing the previous backup.
 
 ## Failure handling
 
@@ -93,6 +103,19 @@ gojacket start MyApp
 
 Reinstall (`uninstall`, then `install`) only to change launch parameters or to
 point the service at a different `gojacket.exe`.
+
+### Upgrading gojacket.exe
+
+Replace the file the services point at (stop the services first, Windows locks
+a running `.exe`). Two things to know:
+
+- Services registered before `--startup-window` existed get the 2 minute
+  default when the new `gojacket.exe` reads their registration. Their
+  steady-state console output is no longer written to `<name>.out.log`.
+  Reinstall with `--startup-window 0` if you want no startup capture either.
+- An older `gojacket.exe` can't parse a registration that contains
+  `--startup-window`, so don't swap an old binary back in. Reinstall with the
+  old one instead.
 
 ## Design
 

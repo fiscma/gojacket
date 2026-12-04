@@ -55,6 +55,58 @@ function Marker {
     if (Test-Path $file) { @(Get-Content $file) } else { @() }
 }
 
+function OutLines {
+    if (Test-Path $outLog) { @(Get-Content $outLog) } else { @() }
+}
+
+function IndexOfLine([string[]]$Lines, [string]$Pattern, [int]$From = 0) {
+    for ($i = $From; $i -lt $Lines.Count; $i++) {
+        if ($Lines[$i] -match $Pattern) { return $i }
+    }
+    return -1
+}
+
+function LastIndexOfLine([string[]]$Lines, [string]$Pattern) {
+    for ($i = $Lines.Count - 1; $i -ge 0; $i--) {
+        if ($Lines[$i] -match $Pattern) { return $i }
+    }
+    return -1
+}
+
+# Lines of the log from the last "JVM starting" marker on, i.e. the latest run.
+function LastRunLines {
+    $lines = @(OutLines)
+    $i = LastIndexOfLine $lines "gojacket: JVM starting"
+    if ($i -lt 0) { return }
+    $lines[$i..($lines.Count - 1)]
+}
+
+function TickNumbers([string[]]$Lines) {
+    foreach ($l in $Lines) {
+        if ($l -match "^tick (\d+)$") { [int]$Matches[1] }
+    }
+}
+
+function IsContiguous([int[]]$Numbers) {
+    for ($i = 1; $i -lt $Numbers.Count; $i++) {
+        if ($Numbers[$i] -ne $Numbers[$i - 1] + 1) { return $false }
+    }
+    return $true
+}
+
+# Seconds between the wrapper's "JVM starting" marker (whole seconds) and the
+# app's own "started pid" record in hook.txt. $null if either is missing.
+function StartDelay {
+    $hookLine = @(Marker | Where-Object { $_ -match "started pid" }) | Select-Object -Last 1
+    $startLine = @(OutLines | Where-Object { $_ -match "JVM starting" }) | Select-Object -Last 1
+    if (-not $hookLine -or -not $startLine) { return $null }
+    $hookTime = (($hookLine -split " ")[0]) -replace "(\.\d{3})\d*", '$1'
+    $m = [regex]::Match($startLine, "JVM starting (\S+) ---")
+    if (-not $m.Success) { return $null }
+    $delta = [datetimeoffset]::Parse($hookTime) - [datetimeoffset]::Parse($m.Groups[1].Value)
+    return $delta.TotalSeconds
+}
+
 function LastJavaPid {
     $line = @(Marker | Where-Object { $_ -match "started pid (\d+)" }) | Select-Object -Last 1
     if ($line -match "started pid (\d+)") { [int]$Matches[1] }
@@ -95,7 +147,7 @@ try {
     # --- 0. install ------------------------------------------------------
     Write-Host "`n0. install"
     $r = Gojacket @("install", "--name", $ServiceName, "--jar", (Join-Path $WorkDir "hook.jar"),
-        "--java", $JavaPath, "--stop-timeout", "30s", "--start", "manual",
+        "--java", $JavaPath, "--stop-timeout", "30s", "--startup-window", "20s", "--start", "manual",
         "--description", "gojacket integration test",
         "--jvm-opt", "-Dgojacket.test=hello world", "--", "alpha", "beta gamma")
     Check "install succeeded" ($r.Code -eq 0)
@@ -113,6 +165,7 @@ try {
     Check "status shows stopped" ($st.Text -match "stopped")
     Check "status shows the jar" ($st.Text.Contains((Join-Path $WorkDir "hook.jar")))
     Check "status shows the app args" ($st.Text.Contains("beta gamma"))
+    Check "status shows the startup window" ($st.Text -match "startup log:\s+20s")
     Check "status shows the jvm opt" ($st.Text.Contains("-Dgojacket.test=hello world"))
 
     # --- 1. graceful stop ------------------------------------------------
@@ -125,6 +178,11 @@ try {
     Check "jvm opt arrived" (@($m -match "prop hello world").Count -gt 0)
     $st = Gojacket @("status", $ServiceName)
     Check "status shows running with a pid" (($st.Text -match "running") -and ($st.Text -match "pid:\s+\d+"))
+    # Startup output is logged; once the window is over, console output isn't.
+    Check "startup window marker written" (WaitFor { @(@(OutLines) -match "startup window \(20s\) over").Count -gt 0 } 60)
+    # The app ticks every second, so this many seconds of ticks are produced
+    # while output is suppressed.
+    Start-Sleep 4
     $r = Gojacket @("stop", $ServiceName)
     Check "stop succeeded" ($r.Code -eq 0)
     $m = @(Marker)
@@ -132,7 +190,31 @@ try {
     Check "shutdown hook finished" (@($m -match "hook finished").Count -gt 0)
     Check "hook.txt written in $WorkDir (working dir)" (Test-Path (Join-Path $WorkDir "hook.txt"))
     Check "service stopped" ((Get-Service $ServiceName).Status -eq "Stopped")
-    Check "JVM output captured in $ServiceName.out.log" ((Test-Path $outLog) -and (@(Get-Content $outLog) -match "running in").Count -gt 0)
+    $lines = @(LastRunLines)
+    $delay = StartDelay
+    if (($null -ne $delay) -and ($delay -lt 18)) {
+        Check "startup output in $ServiceName.out.log (tick 1)" (@($lines -match "^tick 1$").Count -gt 0)
+        Check "startup output in $ServiceName.out.log (running in ...)" (@($lines -match "^running in").Count -gt 0)
+    }
+    else {
+        Write-Host "SKIP  startup output checks: JVM took too long to start (delay $delay s, window 20s)" -ForegroundColor Yellow
+    }
+    $stopIdx = IndexOfLine $lines "gojacket: stop requested"
+    $winIdx = IndexOfLine $lines "startup window \(20s\) over"
+    Check "window marker comes before the stop marker" (($winIdx -ge 0) -and ($stopIdx -gt $winIdx))
+    $suppressed = -1
+    if (($winIdx -ge 0) -and ($stopIdx -gt $winIdx)) {
+        $suppressed = 0
+        if ($stopIdx - $winIdx -gt 1) {
+            $suppressed = @(@($lines[($winIdx + 1)..($stopIdx - 1)]) -match "^tick \d+$").Count
+        }
+    }
+    Check "no console ticks between window marker and stop marker" ($suppressed -eq 0)
+    $finIdx = LastIndexOfLine $lines "^hook finished$"
+    Check "stop marker written" ($stopIdx -ge 0)
+    Check "hook finished on console after the stop marker" (($finIdx -gt $stopIdx) -and ($stopIdx -ge 0))
+    Check "exit marker written" (@($lines -match "gojacket: JVM exited, exit code").Count -gt 0)
+    Check "no unexpected-exit marker for a requested stop" (@($lines -match "exited unexpectedly").Count -eq 0)
     $events = @(Get-WinEvent -FilterHashtable @{ LogName = "Application"; ProviderName = $ServiceName } -ErrorAction SilentlyContinue)
     Check "wrapper wrote to the event log" ($events.Count -gt 0)
 
@@ -151,8 +233,41 @@ try {
     # --- 3. crash -> SCM restart -----------------------------------------
     Write-Host "`n3. crash propagation"
     $first = LastJavaPid
+    # Let this run's startup window end, then give it a few seconds of
+    # suppressed ticks, so the crash dump has to come from the buffer.
+    Check "startup window ended in this run" (WaitFor { @(@(LastRunLines) -match "startup window \(20s\) over").Count -gt 0 } 60)
+    Start-Sleep 3
     New-Item (Join-Path $WorkDir "crash") | Out-Null
     Check "JVM crashed" (WaitFor { @(@(Marker) -match "crashing").Count -gt 0 } 10)
+    Check "unexpected exit marker written" (WaitFor { @(@(OutLines) -match "exited unexpectedly, last").Count -gt 0 } 20)
+    # Analyse the crashed run before SCM's restart (10s) appends a new one.
+    $lines = @(OutLines)
+    $u = LastIndexOfLine $lines "exited unexpectedly, last"
+    $winIdx = -1
+    if ($u -gt 0) {
+        $r0 = LastIndexOfLine @($lines[0..($u - 1)]) "gojacket: JVM starting"
+        if ($r0 -ge 0) { $winIdx = IndexOfLine $lines "startup window \(20s\) over" $r0 }
+    }
+    if (($u -gt 0) -and ($winIdx -gt 0) -and ($winIdx -lt $u)) {
+        $before = @(TickNumbers @($lines[0..($winIdx - 1)]))
+        $dumped = @()
+        for ($i = $u + 1; $i -lt $lines.Count; $i++) {
+            if ($lines[$i] -match "^tick (\d+)$") { $dumped += [int]$Matches[1] } else { break }
+        }
+        Check "unexpected exit dumps recent console output (ticks)" ($dumped.Count -gt 0)
+        Check "dumped ticks are contiguous" (IsContiguous $dumped)
+        if ($before.Count -gt 0 -and $dumped.Count -gt 0) {
+            $lastLogged = $before[$before.Count - 1]
+            Check "dump continues where startup output ended (tick $($lastLogged + 1)), so it holds suppressed output" ($dumped[0] -eq $lastLogged + 1)
+        }
+        else {
+            Write-Host "SKIP  dump continuity: no startup ticks were logged (slow JVM start)" -ForegroundColor Yellow
+        }
+        Check "exit marker has the crash exit code" ((IndexOfLine $lines "gojacket: JVM exited, exit code 3" ($u + 1)) -gt 0)
+    }
+    else {
+        Check "crashed run found in the log (start, window and unexpected-exit markers)" $false
+    }
     Check "SCM restarted the service (new JVM pid)" (WaitFor { $p = LastJavaPid; $p -and $p -ne $first } 30)
     $since = (Get-Date).AddMinutes(-3)
     $events = @(Get-WinEvent -FilterHashtable @{ LogName = "System"; ProviderName = "Service Control Manager"; StartTime = $since } -ErrorAction SilentlyContinue |

@@ -17,13 +17,13 @@ var roundTripCases = map[string]Config{
 	},
 	"spaces and trailing backslash": {
 		Name: "My App", Jar: `C:\My Services\my app.jar`, Java: `C:\Program Files\Java\bin\java.exe`,
-		Workdir: `C:\My Services\`, StopTimeout: 90 * time.Second,
+		Workdir: `C:\My Services\`, StopTimeout: 90 * time.Second, StartupWindow: 45 * time.Second,
 	},
 	"jvm opts and app args": {
 		Name: "x", Jar: `D:\a.jar`, Java: `D:\j\java.exe`, Workdir: `D:\`,
-		StopTimeout: 1500 * time.Millisecond,
-		JVMOpts:     []string{"-Xmx512m", `-Dgreeting="hello world"`, `-Dpath=C:\a b\`, "-Dempty="},
-		AppArgs:     []string{"--port=8080", "with space", "", `quote"inside`, `C:\dir\`, "--name", "-x"},
+		StopTimeout: 1500 * time.Millisecond, StartupWindow: 2 * time.Minute,
+		JVMOpts: []string{"-Xmx512m", `-Dgreeting="hello world"`, `-Dpath=C:\a b\`, "-Dempty="},
+		AppArgs: []string{"--port=8080", "with space", "", `quote"inside`, `C:\dir\`, "--name", "-x"},
 	},
 	"app arg looks like separator": {
 		Name: "x", Jar: "a.jar", Java: "java.exe", Workdir: ".", StopTimeout: time.Minute,
@@ -116,6 +116,10 @@ func TestResolve(t *testing.T) {
 	if err := c.Resolve(); err != nil {
 		t.Fatal(err)
 	}
+	bad := Config{Jar: jar, Java: java, StopTimeout: time.Second, StartupWindow: -time.Second}
+	if err := bad.Resolve(); err == nil {
+		t.Error("expected error for negative startup window")
+	}
 	if c.Workdir != dir {
 		t.Errorf("workdir = %q, want %q", c.Workdir, dir)
 	}
@@ -132,5 +136,16 @@ func TestResolve(t *testing.T) {
 	got, err := ResolveJava("")
 	if err != nil || got != filepath.Join(home, "bin", "java.exe") {
 		t.Errorf("JAVA_HOME: got %q, %v", got, err)
+	}
+}
+
+func TestParseArgsStartupWindow(t *testing.T) {
+	c, err := ParseArgs([]string{"--jar", "a.jar"})
+	if err != nil || c.StartupWindow != DefaultStartupWindow {
+		t.Errorf("default: %v, %v", c.StartupWindow, err)
+	}
+	c, err = ParseArgs([]string{"--jar", "a.jar", "--startup-window", "0"})
+	if err != nil || c.StartupWindow != 0 {
+		t.Errorf("zero: %v, %v", c.StartupWindow, err)
 	}
 }

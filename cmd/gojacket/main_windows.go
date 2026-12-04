@@ -18,7 +18,7 @@ import (
 const usage = `usage:
   gojacket install --name <name> --jar <path> [--display-name s] [--description s]
                    [--java path] [--jvm-opt opt]... [--workdir dir]
-                   [--stop-timeout 30s] [--start auto|delayed|manual] [-- app args...]
+                   [--stop-timeout 30s] [--startup-window 2m] [--start auto|delayed|manual] [-- app args...]
   gojacket start     <name>
   gojacket stop      <name>
   gojacket restart   <name>

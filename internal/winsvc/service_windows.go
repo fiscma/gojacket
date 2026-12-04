@@ -13,6 +13,7 @@ import (
 
 	"github.com/fiscma/gojacket/internal/jvm"
 	"github.com/fiscma/gojacket/internal/launch"
+	"github.com/fiscma/gojacket/internal/lifecycle"
 	"github.com/fiscma/gojacket/internal/rotate"
 )
 
@@ -32,10 +33,10 @@ func Run(h *Handler) error {
 	return svc.Run("", h)
 }
 
-// openOutput opens <workdir>\<name>.out.log. The JVM's stdout and stderr land
-// there, which catches anything it prints before the application's own
-// logging is set up. The size cap keeps an application that logs to the
-// console from filling the disk.
+// openOutput opens <workdir>\<name>.out.log. The JVM's console output is
+// filtered by the lifecycle writer: startup and shutdown output land here,
+// which catches what it prints before the application's own logging is set
+// up. The size cap is a backstop.
 func (h *Handler) openOutput() (io.Writer, func()) {
 	path := filepath.Join(h.Cfg.Workdir, h.Cfg.Name+".out.log")
 	w, err := rotate.New(path, MaxLogSize)
@@ -64,10 +65,13 @@ func (h *Handler) Execute(_ []string, req <-chan svc.ChangeRequest, status chan<
 
 	out, closeOut := h.openOutput()
 	defer closeOut()
-	fmt.Fprintf(out, "--- gojacket: JVM starting %s ---\n", time.Now().Format(time.RFC3339))
+	console := lifecycle.New(out, h.Cfg.StartupWindow)
+	defer console.Close()
+	console.Starting()
 
-	cmd, err := jvm.Start(h.Cfg, out, out, true)
+	cmd, err := jvm.Start(h.Cfg, console, console, true)
 	if err != nil {
+		console.Exited(fmt.Sprintf("start failed: %v", err), false)
 		h.Log.Errorf("start JVM: %v", err)
 		return true, 1
 	}
@@ -88,6 +92,7 @@ func (h *Handler) Execute(_ []string, req <-chan svc.ChangeRequest, status chan<
 			// Nobody asked the JVM to stop. Report a failure so SCM recovery
 			// actions kick in, even if the JVM exited with 0.
 			code, desc := jvm.Exit(cmd, err)
+			console.Exited(desc, true)
 			h.Log.Errorf("JVM exited unexpectedly, %s", desc)
 			if code == 0 {
 				code = 1
@@ -99,14 +104,15 @@ func (h *Handler) Execute(_ []string, req <-chan svc.ChangeRequest, status chan<
 				status <- c.CurrentStatus
 			case svc.Stop, svc.Shutdown, svc.PreShutdown:
 				h.Log.Infof("received %s", cmdName(c.Cmd))
-				h.stop(cmd, exited, req, status)
+				console.StopRequested()
+				h.stop(cmd, exited, console, req, status)
 				return false, 0
 			}
 		}
 	}
 }
 
-func (h *Handler) stop(cmd *exec.Cmd, exited <-chan error, req <-chan svc.ChangeRequest, status chan<- svc.Status) {
+func (h *Handler) stop(cmd *exec.Cmd, exited <-chan error, console *lifecycle.Writer, req <-chan svc.ChangeRequest, status chan<- svc.Status) {
 	pending := svc.Status{
 		State:      svc.StopPending,
 		CheckPoint: 1,
@@ -128,6 +134,7 @@ func (h *Handler) stop(cmd *exec.Cmd, exited <-chan error, req <-chan svc.Change
 		select {
 		case err := <-exited:
 			_, desc := jvm.Exit(cmd, err)
+			console.Exited(desc, false)
 			h.Log.Infof("JVM exited after %s, %s", time.Since(start).Round(time.Millisecond), desc)
 			return
 		case <-tick.C:

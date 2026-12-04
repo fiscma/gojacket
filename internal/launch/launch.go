@@ -21,6 +21,10 @@ import (
 // DefaultStopTimeout is how long the JVM gets to shut down before it is killed.
 const DefaultStopTimeout = 30 * time.Second
 
+// DefaultStartupWindow is how long the JVM's console output is captured after
+// start.
+const DefaultStartupWindow = 2 * time.Minute
+
 // Config is everything needed to start the JVM.
 type Config struct {
 	Name        string
@@ -28,8 +32,11 @@ type Config struct {
 	Java        string
 	Workdir     string
 	StopTimeout time.Duration
-	JVMOpts     []string
-	AppArgs     []string
+	// StartupWindow is how long console output is logged after start. Zero
+	// disables startup capture.
+	StartupWindow time.Duration
+	JVMOpts       []string
+	AppArgs       []string
 }
 
 // StringList is a repeatable string flag.
@@ -46,6 +53,7 @@ func (c *Config) Bind(fs *flag.FlagSet) {
 	fs.StringVar(&c.Java, "java", "", "path to java.exe (default: JAVA_HOME, then PATH)")
 	fs.StringVar(&c.Workdir, "workdir", "", "working directory (default: the JAR's directory)")
 	fs.DurationVar(&c.StopTimeout, "stop-timeout", DefaultStopTimeout, "grace period before the JVM is killed")
+	fs.DurationVar(&c.StartupWindow, "startup-window", DefaultStartupWindow, "how long JVM console output is logged after start (0 = not at all)")
 	fs.Var((*StringList)(&c.JVMOpts), "jvm-opt", "JVM option, repeatable")
 }
 
@@ -73,6 +81,7 @@ func (c Config) Args() []string {
 		"--java", c.Java,
 		"--workdir", c.Workdir,
 		"--stop-timeout", c.StopTimeout.String(),
+		"--startup-window", c.StartupWindow.String(),
 	}
 	for _, o := range c.JVMOpts {
 		args = append(args, "--jvm-opt", o)
@@ -138,6 +147,10 @@ func (c *Config) Resolve() error {
 
 	if c.StopTimeout <= 0 {
 		return errors.New("--stop-timeout must be positive")
+	}
+
+	if c.StartupWindow < 0 {
+		return errors.New("--startup-window must not be negative")
 	}
 
 	java, err := ResolveJava(c.Java)

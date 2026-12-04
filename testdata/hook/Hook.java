@@ -17,12 +17,19 @@ public class Hook {
     static final Path MARKER = Path.of("hook.txt");
     static final Path CRASH = Path.of("crash");
 
+    // Set once the shutdown hook starts, so ticks stop and the console output
+    // after a stop request is only the hook's.
+    static volatile boolean stopping = false;
+
     public static void main(String[] args) throws Exception {
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             try {
+                stopping = true;
                 log("hook started");
+                System.out.println("hook started");
                 Thread.sleep(5000);
                 log("hook finished");
+                System.out.println("hook finished");
             } catch (Exception e) {
                 e.printStackTrace();
             }
@@ -33,8 +40,10 @@ public class Hook {
         log("prop " + System.getProperty("gojacket.test", ""));
         System.out.println("running in " + Path.of("").toAbsolutePath());
 
+        int tick = 0;
         while (true) {
             Thread.sleep(1000);
+            if (!stopping) System.out.println("tick " + ++tick);
             if (Files.deleteIfExists(CRASH)) {
                 log("crashing");
                 Runtime.getRuntime().halt(3);

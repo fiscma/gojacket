@@ -388,6 +388,7 @@ func Status(name string) (string, error) {
 	out += fmt.Sprintf("java:         %s\n", lc.Java)
 	out += fmt.Sprintf("workdir:      %s\n", lc.Workdir)
 	out += fmt.Sprintf("stop timeout: %s\n", lc.StopTimeout)
+	out += fmt.Sprintf("startup log:  %s\n", lc.StartupWindow)
 	for _, o := range lc.JVMOpts {
 		out += fmt.Sprintf("jvm opt:      %s\n", o)
 	}
