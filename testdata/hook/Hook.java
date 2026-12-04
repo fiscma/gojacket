@@ -5,7 +5,7 @@ import java.nio.file.StandardOpenOption;
 import java.time.Instant;
 
 /**
- * Test app for the shutdown prototype. Writes to hook.txt in the working
+ * Test app for scripts/test.ps1. Writes to hook.txt in the working
  * directory (a relative path on purpose, so it also proves the working
  * directory isn't System32).
  *
@@ -29,6 +29,8 @@ public class Hook {
         }));
 
         log("started pid " + ProcessHandle.current().pid());
+        log("args " + String.join(" ", args));
+        log("prop " + System.getProperty("gojacket.test", ""));
         System.out.println("running in " + Path.of("").toAbsolutePath());
 
         while (true) {

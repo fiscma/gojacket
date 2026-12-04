@@ -1,6 +1,4 @@
-//go:build windows
-
-package main
+package jvm
 
 import (
 	"fmt"
@@ -15,12 +13,12 @@ var (
 	procSetConsoleCtrlHandler = kernel32.NewProc("SetConsoleCtrlHandler")
 )
 
-// sendCtrlC delivers CTRL_C_EVENT to every process attached to pid's console.
+// SendCtrlC delivers CTRL_C_EVENT to every process attached to pid's console.
 // The JVM turns that into an orderly shutdown and runs its shutdown hooks.
 //
 // CTRL_BREAK_EVENT would be easier to target, but HotSpot treats it as
 // "print a thread dump", not "shut down".
-func sendCtrlC(pid uint32) error {
+func SendCtrlC(pid uint32) error {
 	// A process can be attached to one console at most. Services start
 	// without one, but don't rely on it.
 	procFreeConsole.Call()
@@ -33,7 +31,7 @@ func sendCtrlC(pid uint32) error {
 	// We're on that console now too, so ignore Ctrl+C ourselves. Never undo
 	// this: the event arrives asynchronously, and re-enabling it would race
 	// with delivery and take the wrapper down.
-	if err := setIgnoreCtrlC(true); err != nil {
+	if err := SetIgnoreCtrlC(true); err != nil {
 		return err
 	}
 	if err := windows.GenerateConsoleCtrlEvent(windows.CTRL_C_EVENT, 0); err != nil {
@@ -42,9 +40,9 @@ func sendCtrlC(pid uint32) error {
 	return nil
 }
 
-// setIgnoreCtrlC calls SetConsoleCtrlHandler(NULL, ignore). The setting is
+// SetIgnoreCtrlC calls SetConsoleCtrlHandler(NULL, ignore). The setting is
 // per process and inherited by child processes created afterwards.
-func setIgnoreCtrlC(ignore bool) error {
+func SetIgnoreCtrlC(ignore bool) error {
 	var v uintptr
 	if ignore {
 		v = 1

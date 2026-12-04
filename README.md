@@ -20,16 +20,79 @@ environment variables.
 ## Usage
 
 ```
-gojacket install   --name MyApp --jar myapp.jar
+gojacket install   --name MyApp --jar myapp.jar [options] [-- app args...]
 gojacket start     MyApp
 gojacket stop      MyApp
 gojacket restart   MyApp
 gojacket status    MyApp
 gojacket uninstall MyApp
+gojacket version
 ```
 
-Launch parameters are stored in the service registration itself. There is no
-configuration file.
+Run these from an elevated prompt.
+
+`install` options:
+
+| Flag                 | Meaning                                                              |
+| -------------------- | -------------------------------------------------------------------- |
+| `--name`             | Service name (required).                                             |
+| `--jar`              | JAR to run (required). Made absolute, must exist.                    |
+| `--display-name`     | Name shown in the Services console. Default: the service name.       |
+| `--description`      | Description shown in the Services console.                           |
+| `--java`             | Path to `java.exe`. Default: `%JAVA_HOME%\bin\java.exe`, then `PATH`. |
+| `--jvm-opt`          | JVM option, e.g. `--jvm-opt -Xmx512m`. Repeatable.                   |
+| `--workdir`          | Working directory. Default: the JAR's directory.                     |
+| `--stop-timeout`     | How long the JVM gets to shut down before it is killed. Default `30s`. |
+| `--start`            | `auto` (default), `delayed` or `manual`.                             |
+| `-- app args...`     | Everything after `--` is passed to the application unchanged.        |
+
+The JVM is started as `java [jvm opts] -jar <jar> [app args]`. The Java path is
+resolved once, at install time, and stored as an absolute path.
+
+Launch parameters are stored in the service registration itself (the service's
+binary path, which is `gojacket.exe run ...`). There is no configuration file.
+`status` reads them back. `gojacket run` with the same flags starts the JVM in
+the foreground, which is handy for debugging; Ctrl+C stops it.
+
+## Where things go
+
+- **Windows Event Log**, Application log, source = the service name:
+  wrapper messages only (JVM started, exit code, stop requested, kill after
+  timeout, startup failures). The source is registered by `install` and removed
+  by `uninstall`. An existing source with the same name that belongs to
+  something else is left alone (`install` warns).
+- **`<workdir>\<name>.out.log`**: everything the JVM writes to stdout and
+  stderr. This is where bootstrap errors show up before the application's own
+  logging is configured. Each start appends a `--- gojacket: JVM starting <time> ---`
+  line, so a crash loop keeps its history. The file is capped: when it passes
+  10 MB (at start or while running) it is rolled to `<name>.out.log.1`,
+  replacing the previous backup. At most about 20 MB per service. Applications
+  should log to their own files; this is a safety net, not a log archive.
+
+## Failure handling
+
+`install` sets SCM recovery to restart the service 10 seconds after each of the
+first three failures, with the failure count reset after one day. Recovery also
+applies to non-crash failures, because the wrapper reports an unexpected JVM
+exit (even with exit code 0) as a service-specific error. After the third
+failure the service stays down until it is started again. Change this with `sc.exe failure` if you want
+different behavior.
+
+The preshutdown timeout is set to the stop timeout plus 10 seconds, so a
+machine shutdown waits for the JVM's shutdown hooks.
+
+## Updating a JAR
+
+No reinstall needed. The registration points at the path, not the contents:
+
+```
+gojacket stop MyApp
+copy /y new-myapp.jar C:\Services\MyApp\myapp.jar
+gojacket start MyApp
+```
+
+Reinstall (`uninstall`, then `install`) only to change launch parameters or to
+point the service at a different `gojacket.exe`.
 
 ## Design
 
@@ -48,7 +111,8 @@ Things that matter:
   Windows recovery actions handle restarts.
 - **Working directory.** Set explicitly to the JAR's directory, never System32.
 - **Bootstrap diagnostics.** Errors before the application's logging is up are
-  captured without interfering with application logging.
+  captured in a size-capped `<name>.out.log` without interfering with
+  application logging.
 
 ## Non-goals
 
@@ -76,8 +140,22 @@ administrators can write.
 Windows only:
 
 ```
-GOOS=windows GOARCH=amd64 go build -o gojacket.exe ./cmd/gojacket
+GOOS=windows GOARCH=amd64 go build -o gojacket.exe -ldflags "-X main.version=1.0.0" ./cmd/gojacket
 ```
+
+## Testing
+
+Unit tests run anywhere (`go test ./...`). The service behavior needs a real
+Windows machine:
+
+```
+scripts/bundle.sh        # writes dist/gojacket-test-bundle.zip
+```
+
+Unzip it on Windows (a Java 11+ runtime is enough) and run `test.ps1` in an
+elevated PowerShell. It installs a test service through the CLI and checks
+graceful stop, restart, crash recovery, orphan prevention, `status` and
+`uninstall`. Pass `-Java C:\path\to\java.exe` if java is not on `PATH`.
 
 ## License
 

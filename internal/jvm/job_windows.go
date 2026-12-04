@@ -1,6 +1,4 @@
-//go:build windows
-
-package main
+package jvm
 
 import (
 	"fmt"
@@ -9,12 +7,12 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// killChildrenOnExit puts this process into a job object that kills every
+// KillChildrenOnExit puts this process into a job object that kills every
 // member when its last handle closes, i.e. when the wrapper exits or dies.
 // Child processes join the job automatically, so the JVM can't be orphaned.
 //
 // The handle is deliberately never closed.
-func killChildrenOnExit() error {
+func KillChildrenOnExit() error {
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
 		return fmt.Errorf("CreateJobObject: %w", err)
