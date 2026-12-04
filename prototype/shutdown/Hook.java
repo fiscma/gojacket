@@ -1,0 +1,47 @@
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.time.Instant;
+
+/**
+ * Test app for the shutdown prototype. Writes to hook.txt in the working
+ * directory (a relative path on purpose, so it also proves the working
+ * directory isn't System32).
+ *
+ * The shutdown hook takes 5 seconds, like a real app draining connections.
+ * Creating a file named "crash" in the working directory makes the JVM halt
+ * with exit code 3, skipping hooks, to simulate a hard crash.
+ */
+public class Hook {
+    static final Path MARKER = Path.of("hook.txt");
+    static final Path CRASH = Path.of("crash");
+
+    public static void main(String[] args) throws Exception {
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            try {
+                log("hook started");
+                Thread.sleep(5000);
+                log("hook finished");
+            } catch (Exception e) {
+                e.printStackTrace();
+            }
+        }));
+
+        log("started pid " + ProcessHandle.current().pid());
+        System.out.println("running in " + Path.of("").toAbsolutePath());
+
+        while (true) {
+            Thread.sleep(1000);
+            if (Files.deleteIfExists(CRASH)) {
+                log("crashing");
+                Runtime.getRuntime().halt(3);
+            }
+        }
+    }
+
+    static synchronized void log(String msg) throws IOException {
+        Files.writeString(MARKER, Instant.now() + " " + msg + System.lineSeparator(),
+                StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+    }
+}

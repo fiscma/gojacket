@@ -57,6 +57,20 @@ Things that matter:
 - No YAML/JSON/TOML configuration.
 - No knowledge of any particular Java framework.
 
+## Installation
+
+Two supported layouts. `install` stores the absolute path of the `gojacket.exe`
+it was run from, so either works.
+
+- **Next to the JAR.** Ship `gojacket.exe` with the app. No machine
+  prerequisites, wrapper version pinned per app.
+- **Machine-wide.** One copy in `C:\Program Files\gojacket\`, shared by all
+  services. Planned: GitHub releases, a PowerShell installer
+  (`irm .../install.ps1 | iex`), later winget.
+
+Services usually run as LocalSystem. Keep `gojacket.exe` somewhere only
+administrators can write.
+
 ## Building
 
 Windows only:
