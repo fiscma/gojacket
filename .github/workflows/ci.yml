@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        run: |
+          out=$(gofmt -l .)
+          if [ -n "$out" ]; then
+            echo "gofmt needed on:"
+            echo "$out"
+            exit 1
+          fi
+      - run: go vet ./...
+      - run: GOOS=windows GOARCH=amd64 go vet ./...
+      - run: go test -race ./...
+      - run: GOOS=windows GOARCH=amd64 go build ./...
+
+  windows-integration:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: go test (native Windows)
+        run: go test ./...
+      - name: Stage test bundle
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP 'bundle'
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          go build -trimpath -ldflags "-s -w -X main.version=ci" -o "$stage\gojacket.exe" ./cmd/gojacket
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $classes = Join-Path $stage 'classes'
+          New-Item -ItemType Directory -Force $classes | Out-Null
+          javac --release 11 -d $classes testdata/hook/Hook.java
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          jar --create --file "$stage\hook.jar" --main-class Hook -C $classes .
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Remove-Item -Recurse $classes
+          Copy-Item scripts/test.ps1 $stage
+          "BUNDLE_DIR=$stage" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+      - name: Integration test (Windows PowerShell 5.1)
+        shell: cmd
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%BUNDLE_DIR%\test.ps1" -Java "%JAVA_HOME%\bin\java.exe"

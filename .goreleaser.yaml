@@ -1,0 +1,45 @@
+version: 2
+
+project_name: gojacket
+
+before:
+  hooks:
+    - go mod tidy
+
+builds:
+  - id: gojacket
+    main: ./cmd/gojacket
+    binary: gojacket
+    env:
+      - CGO_ENABLED=0
+    goos: [windows]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w -X main.version={{.Version}}
+
+archives:
+  - id: zip
+    formats: [zip]
+    name_template: "gojacket_{{ .Version }}_windows_{{ .Arch }}"
+    files:
+      - README.md
+      - LICENSE
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+changelog:
+  sort: asc
+  use: git
+  filters:
+    exclude:
+      - '^docs:'
+      - '^test:'
+
+release:
+  github:
+    owner: fiscma
+    name: gojacket
+  prerelease: auto

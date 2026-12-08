@@ -152,8 +152,49 @@ it was run from, so either works.
 - **Next to the JAR.** Ship `gojacket.exe` with the app. No machine
   prerequisites, wrapper version pinned per app.
 - **Machine-wide.** One copy in `C:\Program Files\gojacket\`, shared by all
-  services. Planned: GitHub releases, a PowerShell installer
-  (`irm .../install.ps1 | iex`), later winget.
+  services, on the system `PATH`.
+
+### Installer
+
+From an elevated PowerShell (5.1 or 7):
+
+```
+irm https://raw.githubusercontent.com/fiscma/gojacket/main/install.ps1 | iex
+```
+
+It installs the latest release (amd64 or arm64), verifies the SHA-256 against
+`checksums.txt`, and adds the install directory to the machine `PATH`.
+
+To pin a version or change the directory, set environment variables first:
+
+```
+$env:GOJACKET_VERSION = "v0.1.0"
+$env:GOJACKET_INSTALL_DIR = "D:\Tools\gojacket"
+irm https://raw.githubusercontent.com/fiscma/gojacket/main/install.ps1 | iex
+```
+
+or download the script and pass parameters:
+
+```
+.\install.ps1 -Version v0.1.0 -InstallDir D:\Tools\gojacket
+```
+
+If `gojacket.exe` is already installed and in use, the installer renames it to
+`gojacket.old.exe` and installs the new one next to it. Running services keep
+the old version until they are restarted. Leftover `.old` files are removed on
+the next run. A custom install directory must not be writable by non-admins;
+the installer warns but does not touch its permissions.
+
+### Manual download
+
+Download `gojacket_<version>_windows_<amd64|arm64>.zip` and `checksums.txt` from
+[Releases](https://github.com/fiscma/gojacket/releases). Compare the hash,
+then unzip:
+
+```
+(Get-FileHash .\gojacket_0.1.0_windows_amd64.zip -Algorithm SHA256).Hash
+Select-String gojacket_0.1.0_windows_amd64.zip checksums.txt
+```
 
 Services usually run as LocalSystem. Keep `gojacket.exe` somewhere only
 administrators can write.
@@ -179,6 +220,23 @@ Unzip it on Windows (a Java 11+ runtime is enough) and run `test.ps1` in an
 elevated PowerShell. It installs a test service through the CLI and checks
 graceful stop, restart, crash recovery, orphan prevention, `status` and
 `uninstall`. Pass `-Java C:\path\to\java.exe` if java is not on `PATH`.
+
+CI runs the same script on GitHub's hosted Windows runners, together with the
+Go tests natively on Windows.
+
+## Releasing
+
+Tag and push:
+
+```
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+The release workflow runs the tests, then GoReleaser builds the Windows zips
+(amd64, arm64), `checksums.txt` and the GitHub release. Tags with a suffix
+such as `v0.2.0-rc.1` are marked as prereleases, and the installer ignores them
+unless asked for that version.
 
 ## License
 
