@@ -136,7 +136,9 @@ function Cleanup {
 }
 
 # --- setup ---------------------------------------------------------------
-$JavaPath = if ($Java) { (Resolve-Path $Java).Path } else { (Get-Command java -ErrorAction Stop).Source }
+$JavaPath = if ($Java) { (Resolve-Path $Java).Path }
+elseif ($env:JAVA_HOME -and (Test-Path (Join-Path $env:JAVA_HOME "bin\java.exe"))) { (Resolve-Path (Join-Path $env:JAVA_HOME "bin\java.exe")).Path }
+else { (Get-Command java -ErrorAction Stop).Source }
 Write-Host "java: $JavaPath"
 New-Item -ItemType Directory -Force $WorkDir | Out-Null
 Copy-Item (Join-Path $PSScriptRoot "gojacket.exe"), (Join-Path $PSScriptRoot "hook.jar") $WorkDir -Force

@@ -162,34 +162,62 @@ From an elevated PowerShell (5.1 or 7):
 irm https://raw.githubusercontent.com/fiscma/gojacket/main/install.ps1 | iex
 ```
 
-It installs the latest release (amd64 or arm64), verifies the SHA-256 against
-`checksums.txt`, and adds the install directory to the machine `PATH`.
+On Windows PowerShell 5.1, enable TLS 1.2 first:
 
-To pin a version or change the directory, set environment variables first:
+```
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072; irm https://raw.githubusercontent.com/fiscma/gojacket/main/install.ps1 | iex
+```
+
+It installs the latest non-prerelease (amd64 or arm64), checks the SHA-256 of
+the zip against `checksums.txt`, and adds the install directory to the machine
+`PATH`. Shells that are already open need a restart to see the new `PATH`. A
+failed install is reported as an error, so `pwsh -Command "irm ... | iex"`
+exits non-zero.
+
+To pin a version, use the script from that tag and set environment variables:
 
 ```
 $env:GOJACKET_VERSION = "v0.1.0"
 $env:GOJACKET_INSTALL_DIR = "D:\Tools\gojacket"
-irm https://raw.githubusercontent.com/fiscma/gojacket/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/fiscma/gojacket/v0.1.0/install.ps1 | iex
 ```
 
-or download the script and pass parameters:
+The variables stay set in that PowerShell session; the installer does not
+clear them. Or download the script and pass parameters:
 
 ```
-.\install.ps1 -Version v0.1.0 -InstallDir D:\Tools\gojacket
+.\install.ps1 -Version v0.1.0 -InstallDir D:\Tools\gojacket -Sha256 <hash>
 ```
 
-If `gojacket.exe` is already installed and in use, the installer renames it to
-`gojacket.old.exe` and installs the new one next to it. Running services keep
-the old version until they are restarted. Leftover `.old` files are removed on
-the next run. A custom install directory must not be writable by non-admins;
-the installer warns but does not touch its permissions.
+`-Sha256` (or `GOJACKET_SHA256`) compares the zip against a hash you got
+elsewhere and skips `checksums.txt`.
+
+**What the checksum protects.** `checksums.txt` comes from the same release as
+the zip, so it catches a corrupt or truncated download, not a compromised
+release or account. For a stronger pin, take the hash from a source you trust
+(for example a hash you recorded earlier) and pass it with `-Sha256`.
+
+**Install directory.** The default is `C:\Program Files\gojacket`. The
+installer creates it with a protected ACL: SYSTEM and Administrators full
+control, Users read and execute. If the directory already exists (default or
+custom), the installer reads its ACL and refuses to install when its owner, or
+any principal other than SYSTEM, Administrators, TrustedInstaller or CREATOR
+OWNER (inherit-only), has write, delete, change-permissions or take-ownership
+rights. Principals are compared by SID. Fix the permissions or pick another
+directory. `-InstallDir` must be a local absolute path without `;`, `"` or
+`%`; UNC paths are rejected. Parent directories are not checked.
+
+If `gojacket.exe` is already installed, the installer copies the new file to
+`gojacket.new.exe`, renames the current one to `gojacket.old.exe` and the new
+one into place. A running service keeps the old version until it is restarted.
+Leftover `.old` files are removed on the next run. It needs FullLanguage mode
+(not Constrained Language Mode).
 
 ### Manual download
 
 Download `gojacket_<version>_windows_<amd64|arm64>.zip` and `checksums.txt` from
-[Releases](https://github.com/fiscma/gojacket/releases). Compare the hash,
-then unzip:
+[Releases](https://github.com/fiscma/gojacket/releases). Compare the hash
+(same caveat as above), then unzip:
 
 ```
 (Get-FileHash .\gojacket_0.1.0_windows_amd64.zip -Algorithm SHA256).Hash
@@ -222,7 +250,9 @@ graceful stop, restart, crash recovery, orphan prevention, `status` and
 `uninstall`. Pass `-Java C:\path\to\java.exe` if java is not on `PATH`.
 
 CI runs the same script on GitHub's hosted Windows runners, together with the
-Go tests natively on Windows.
+Go tests natively on Windows and `scripts/test-install.ps1`, which tests the
+installer's helpers (PATH merge, ACL check, input validation) under Windows
+PowerShell 5.1 and PowerShell 7.
 
 ## Releasing
 
@@ -233,7 +263,8 @@ git tag v0.1.0
 git push origin v0.1.0
 ```
 
-The release workflow runs the tests, then GoReleaser builds the Windows zips
+The release workflow first runs the full CI, including the Windows
+integration test, and only then GoReleaser builds the Windows zips
 (amd64, arm64), `checksums.txt` and the GitHub release. Tags with a suffix
 such as `v0.2.0-rc.1` are marked as prereleases, and the installer ignores them
 unless asked for that version.

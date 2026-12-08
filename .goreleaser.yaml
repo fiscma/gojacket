@@ -2,10 +2,6 @@ version: 2
 
 project_name: gojacket
 
-before:
-  hooks:
-    - go mod tidy
-
 builds:
   - id: gojacket
     main: ./cmd/gojacket
