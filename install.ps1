@@ -83,9 +83,32 @@ function ConvertTo-GojacketSid($Identity) {
     $Identity.Translate([Security.Principal.SecurityIdentifier]).Value
 }
 
-# Returns a list of problems (empty = directory is only writable by SYSTEM,
-# Administrators and TrustedInstaller). Compares SIDs, not names.
-function Get-GojacketAclProblems([string]$Dir) {
+# SIDs allowed to write the install dir: SYSTEM, Administrators,
+# TrustedInstaller, the (already verified) admin running this script, and
+# direct members of the local Administrators group. Admins creating folders
+# often get an explicit full-control entry for their own account; that is no
+# escalation risk. The group is looked up by SID because its name is localized.
+function Get-GojacketTrustedSids {
+    $sids = @($script:TrustedSids)
+    try { $sids += [Security.Principal.WindowsIdentity]::GetCurrent().User.Value } catch { }
+    try {
+        $name = (New-Object Security.Principal.SecurityIdentifier "S-1-5-32-544").Translate([Security.Principal.NTAccount]).Value.Split('\')[-1]
+        $group = [ADSI]"WinNT://./$name,group"
+        foreach ($m in @($group.Invoke("Members"))) {
+            try {
+                $bytes = $m.GetType().InvokeMember("objectSid", "GetProperty", $null, $m, $null)
+                $sids += (New-Object Security.Principal.SecurityIdentifier $bytes, 0).Value
+            }
+            catch { }
+        }
+    }
+    catch { }
+    $sids | Select-Object -Unique
+}
+
+# Returns a list of problems (empty = directory is only writable by trusted
+# SIDs, see Get-GojacketTrustedSids). Compares SIDs, not names.
+function Get-GojacketAclProblems([string]$Dir, [string[]]$Trusted = (Get-GojacketTrustedSids)) {
     $problems = @()
     $acl = Get-Acl -LiteralPath $Dir
     # Write data, append, EA/attribute writes, delete child, delete, change
@@ -93,7 +116,7 @@ function Get-GojacketAclProblems([string]$Dir) {
     $dangerous = 0x2 -bor 0x4 -bor 0x10 -bor 0x40 -bor 0x100 -bor 0x10000 -bor 0x40000 -bor 0x80000 -bor 0x10000000 -bor 0x40000000
     try {
         $owner = ConvertTo-GojacketSid $acl.GetOwner([Security.Principal.SecurityIdentifier])
-        if ($script:TrustedSids -notcontains $owner) { $problems += "owner $owner" }
+        if ($Trusted -notcontains $owner) { $problems += "owner $owner" }
     }
     catch { $problems += "owner could not be determined" }
     foreach ($rule in $acl.Access) {
@@ -101,7 +124,7 @@ function Get-GojacketAclProblems([string]$Dir) {
         if (([int]$rule.FileSystemRights -band $dangerous) -eq 0) { continue }
         try { $sid = ConvertTo-GojacketSid $rule.IdentityReference }
         catch { $problems += "$($rule.IdentityReference) (unresolvable)"; continue }
-        if ($script:TrustedSids -contains $sid) { continue }
+        if ($Trusted -contains $sid) { continue }
         $inheritOnly = ([int]$rule.PropagationFlags -band 2) -ne 0
         if ($sid -eq "S-1-3-0" -and $inheritOnly) { continue }
         $problems += "$($rule.IdentityReference) ($sid) has $($rule.FileSystemRights)"
@@ -109,19 +132,28 @@ function Get-GojacketAclProblems([string]$Dir) {
     $problems
 }
 
-# Replaces the ACL with a protected one. With -UsersRead, Users get read and
-# execute (install dir); without it only SYSTEM and Administrators (temp dir).
+# Replaces the ACL with exactly these entries, inheritance cut: SYSTEM and
+# Administrators full control, with -UsersRead also Users read/execute
+# (install dir; without it: temp dir). Owner becomes Administrators. Written
+# as a whole so no entry for the creating account is left behind.
 function Set-GojacketProtectedAcl([string]$Dir, [switch]$UsersRead) {
-    $grants = @("*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F")
-    if ($UsersRead) { $grants += "*S-1-5-32-545:(OI)(CI)RX" }
-    $saved = $ErrorActionPreference
-    $ErrorActionPreference = "Continue"
-    try {
-        $out = & icacls.exe $Dir /inheritance:r /grant:r @grants 2>&1 | ForEach-Object { "$_" }
-        $code = $LASTEXITCODE
+    $sec = New-Object Security.AccessControl.DirectorySecurity
+    $sec.SetAccessRuleProtection($true, $false)
+    $inherit = [Security.AccessControl.InheritanceFlags]"ContainerInherit, ObjectInherit"
+    $prop = [Security.AccessControl.PropagationFlags]::None
+    $allow = [Security.AccessControl.AccessControlType]::Allow
+    $grants = @(
+        @("S-1-5-18", [Security.AccessControl.FileSystemRights]::FullControl),
+        @("S-1-5-32-544", [Security.AccessControl.FileSystemRights]::FullControl)
+    )
+    if ($UsersRead) { $grants += ,@("S-1-5-32-545", [Security.AccessControl.FileSystemRights]::ReadAndExecute) }
+    foreach ($g in $grants) {
+        $sid = New-Object Security.Principal.SecurityIdentifier $g[0]
+        $sec.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule $sid, $g[1], $inherit, $prop, $allow))
     }
-    finally { $ErrorActionPreference = $saved }
-    if ($code -ne 0) { throw "icacls failed on $Dir (exit $code): $(@($out) -join ' ')" }
+    $sec.SetOwner((New-Object Security.Principal.SecurityIdentifier "S-1-5-32-544"))
+    try { Set-Acl -LiteralPath $Dir -AclObject $sec -ErrorAction Stop }
+    catch { throw "Could not set permissions on ${Dir}: $($_.Exception.Message)" }
 }
 
 function Send-GojacketEnvChange {

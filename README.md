@@ -199,11 +199,13 @@ release or account. For a stronger pin, take the hash from a source you trust
 
 **Install directory.** The default is `C:\Program Files\gojacket`. The
 installer creates it with a protected ACL: SYSTEM and Administrators full
-control, Users read and execute. If the directory already exists (default or
-custom), the installer reads its ACL and refuses to install when its owner, or
-any principal other than SYSTEM, Administrators, TrustedInstaller or CREATOR
-OWNER (inherit-only), has write, delete, change-permissions or take-ownership
-rights. Principals are compared by SID. Fix the permissions or pick another
+control, Users read and execute, owner Administrators. If the directory
+already exists (default or custom), the installer reads its ACL and refuses to
+install when its owner, or anyone with write, delete, change-permissions or
+take-ownership rights, is not an administrator: SYSTEM, Administrators,
+TrustedInstaller, the admin running the installer, or a direct member of the
+local Administrators group (CREATOR OWNER is allowed as inherit-only).
+Principals are compared by SID. Fix the permissions or pick another
 directory. `-InstallDir` must be a local absolute path without `;`, `"` or
 `%`; UNC paths are rejected. Parent directories are not checked.
 
